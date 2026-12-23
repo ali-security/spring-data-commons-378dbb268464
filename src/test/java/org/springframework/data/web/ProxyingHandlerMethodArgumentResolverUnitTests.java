@@ -21,8 +21,11 @@ import java.util.List;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.core.MethodParameter;
+import org.springframework.core.SpringProperties;
 import org.springframework.core.convert.support.DefaultConversionService;
 import org.springframework.data.web.ProjectingJackson2HttpMessageConverterUnitTests.SampleInterface;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.web.context.request.ServletWebRequest;
 
 /**
  * Unit tests for {@link ProxyingHandlerMethodArgumentResolver}.
@@ -72,10 +75,60 @@ public class ProxyingHandlerMethodArgumentResolverUnitTests {
 		assertThat(resolver.supportsParameter(parameter)).isFalse();
 	}
 
+	@Test // GH-3495
+	void limitsCollectionSizeWhenBindingRequestParameters() throws Exception {
+
+		var method = Controller.class.getMethod("with", WithCollections.class);
+		var parameter = new MethodParameter(method, 0);
+
+		var request = new MockHttpServletRequest();
+		request.addParameter("names[1023]", "Dave");
+		request.addParameter("tags[100000]", "Spring");
+
+		var result = (WithCollections) resolver.createAttribute("param", parameter, null, new ServletWebRequest(request));
+
+		assertThat(result.getNames()).hasSize(1024);
+		assertThat(result.getTags()).isNullOrEmpty();
+	}
+
+	@Test // GH-3495
+	void usesCollectionLimitConfiguredThroughSpringProperties() throws Exception {
+
+		SpringProperties.setProperty(ProxyingHandlerMethodArgumentResolver.COLLECTION_SIZE_LIMIT_PARAM, "10");
+
+		try {
+
+			var configured = new ProxyingHandlerMethodArgumentResolver(() -> new DefaultConversionService(), true);
+
+			var method = Controller.class.getMethod("with", WithCollections.class);
+			var parameter = new MethodParameter(method, 0);
+
+			var request = new MockHttpServletRequest();
+			request.addParameter("names[9]", "Dave");
+			request.addParameter("tags[10]", "Spring");
+
+			var result = (WithCollections) configured.createAttribute("param", parameter, null,
+					new ServletWebRequest(request));
+
+			assertThat(result.getNames()).hasSize(10);
+			assertThat(result.getTags()).isNullOrEmpty();
+
+		} finally {
+			SpringProperties.setProperty(ProxyingHandlerMethodArgumentResolver.COLLECTION_SIZE_LIMIT_PARAM, null);
+		}
+	}
+
 	@ProjectedPayload
 	interface AnnotatedInterface {}
 
 	interface UnannotatedInterface {}
+
+	interface WithCollections {
+
+		List<String> getNames();
+
+		List<String> getTags();
+	}
 
 	interface Controller {
 
@@ -86,5 +139,7 @@ public class ProxyingHandlerMethodArgumentResolverUnitTests {
 		void with(SampleInterface param);
 
 		void with(List<Object> param);
+
+		void with(WithCollections param);
 	}
 }
