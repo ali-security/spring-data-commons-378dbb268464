@@ -35,6 +35,7 @@ import org.springframework.beans.factory.annotation.Autowire;
 import org.springframework.core.ResolvableType;
 import org.springframework.data.geo.GeoResults;
 import org.springframework.data.repository.Repository;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.util.ReflectionUtils;
 
 /**
@@ -378,6 +379,43 @@ public class TypeDiscovererUnitTests {
 		assertThat(domainType.isAssignableFrom(actualType)).isTrue();
 	}
 
+	@Test // GH-3500
+	void superclassFieldsDoNotHideSubclassFields() {
+
+		TypeDiscoverer<?> discoverer = TypeDiscoverer.ofCached(ResolvableType.forClass(TheOne.class));
+
+		assertThat(discoverer.getProperty("theOne").getType()).isEqualTo(String.class);
+	}
+
+	@Test // GH-3492
+	void doesNotRetainUnresolvablePropertyNames() {
+
+		var discoverer = new TypeDiscoverer<>(ResolvableType.forClass(Person.class));
+
+		for (var i = 0; i < 10_000; i++) {
+			assertThat(discoverer.getProperty("unknown" + i)).isNull();
+		}
+
+		assertThat(discoverer.getProperty("addresses")).isNotNull();
+		assertThat(getProperties(discoverer)).containsKeys("addresses", "addressIterable") //
+				.doesNotContainKeys("unknown0", "unknown9999");
+	}
+
+	@Test // GH-3492
+	void resolvesPropertiesFromFieldsAndAccessors() {
+
+		var discoverer = new TypeDiscoverer<>(ResolvableType.forClass(WithAccessorOnlyProperty.class));
+
+		assertThat(discoverer.getProperty("theOther").getType()).isEqualTo(String.class);
+		assertThat(discoverer.getProperty("accessorOnly").getType()).isEqualTo(Locale.class);
+		assertThat(discoverer.getProperty("AccessorOnly")).isNull();
+	}
+
+	@SuppressWarnings("unchecked")
+	private static Map<String, TypeInformation<?>> getProperties(TypeDiscoverer<?> discoverer) {
+		return ((Lazy<Map<String, TypeInformation<?>>>) ReflectionTestUtils.getField(discoverer, "fields")).get();
+	}
+
 	class Person {
 
 		Addresses addresses;
@@ -485,6 +523,23 @@ public class TypeDiscovererUnitTests {
 	static abstract class SomeType<Self extends SomeType<Self>> {
 
 	}
+
+	static class SuperclassWithProperties {
+		private CharSequence theOne;
+		private String theOther;
+	}
+
+	class TheOne extends SuperclassWithProperties {
+		private String theOne;
+	}
+
+	static class WithAccessorOnlyProperty extends SuperclassWithProperties {
+
+		public Locale getAccessorOnly() {
+			return null;
+		}
+	}
+
 
 	@SuppressWarnings("rawtypes")
 	interface RepoWithRawGenerics extends Repository<SomeType, SomeType> {

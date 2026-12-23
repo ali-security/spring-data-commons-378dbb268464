@@ -20,6 +20,7 @@ import static org.assertj.core.api.Assumptions.*;
 import static org.springframework.test.util.ReflectionTestUtils.*;
 
 import java.util.List;
+import java.util.Map;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -31,6 +32,7 @@ import org.springframework.data.querydsl.SimpleEntityPathResolver;
 import org.springframework.data.querydsl.User;
 import org.springframework.data.querydsl.UserWrapper;
 import org.springframework.data.querydsl.Users;
+import org.springframework.data.util.Lazy;
 import org.springframework.data.util.TypeInformation;
 import org.springframework.data.util.Version;
 import org.springframework.format.support.DefaultFormattingConversionService;
@@ -253,5 +255,23 @@ class QuerydslPredicateBuilderUnitTests {
 		values.add("firstname", "");
 
 		assertThat(QuerydslPredicateBuilder.isEmpty(builder.getPredicate(USER_TYPE, values, DEFAULT_BINDINGS))).isTrue();
+	}
+
+	@Test // GH-3492
+	@SuppressWarnings("unchecked")
+	void doesNotRetainUnknownPropertyNamesOfDomainType() {
+
+		for (var i = 0; i < 1_000; i++) {
+			values.add("unknown" + i, "Value");
+			values.add("address.unknown" + i, "Value");
+		}
+
+		assertThat(QuerydslPredicateBuilder.isEmpty(builder.getPredicate(USER_TYPE, values, DEFAULT_BINDINGS))).isTrue();
+
+		var user = (Lazy<Map<String, TypeInformation<?>>>) getField(USER_TYPE, "fields");
+		var address = (Lazy<Map<String, TypeInformation<?>>>) getField(USER_TYPE.getProperty("address"), "fields");
+
+		assertThat(user.get()).containsKey("firstname").doesNotContainKeys("unknown0", "unknown999");
+		assertThat(address.get()).containsKey("street").doesNotContainKeys("unknown0", "unknown999");
 	}
 }

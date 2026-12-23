@@ -31,10 +31,13 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.MutablePropertyValues;
 import org.springframework.beans.NotWritablePropertyException;
 import org.springframework.beans.PropertyValues;
+import org.springframework.data.util.Lazy;
+import org.springframework.data.util.TypeInformation;
 import org.springframework.expression.spel.SpelEvaluationException;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.format.annotation.DateTimeFormat.ISO;
 import org.springframework.format.support.DefaultFormattingConversionService;
+import org.springframework.test.util.ReflectionTestUtils;
 
 /**
  * Unit tests for {@link MapDataBinder}.
@@ -116,6 +119,28 @@ class MapDataBinderUnitTests {
 		assertThatExceptionOfType(NotWritablePropertyException.class) //
 				.isThrownBy(() -> accessor.setPropertyValue("fooBar[T(java.lang.String)]", null)) //
 				.withCauseInstanceOf(SpelEvaluationException.class);
+	}
+
+	@Test // GH-3492
+	@SuppressWarnings("unchecked")
+	void doesNotRetainUnknownPropertyNamesOfPayloadType() {
+
+		var rootType = TypeInformation.of(Root.class);
+		var values = new MutablePropertyValues();
+
+		for (var i = 0; i < 1_000; i++) {
+			values.add("unknown" + i, "Value");
+			values.add("foo.unknown" + i, "Value");
+		}
+
+		assertThat(bind(values)).isEqualTo(Collections.emptyMap());
+
+		var root = (Lazy<Map<String, TypeInformation<?>>>) ReflectionTestUtils.getField(rootType, "fields");
+		var foo = (Lazy<Map<String, TypeInformation<?>>>) ReflectionTestUtils.getField(rootType.getProperty("foo"),
+				"fields");
+
+		assertThat(root.get()).containsKey("foo").doesNotContainKeys("unknown0", "unknown999");
+		assertThat(foo.get()).containsKey("firstname").doesNotContainKeys("unknown0", "unknown999");
 	}
 
 	private static Map<String, Object> bind(PropertyValues values) {
